@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cab Radar MVP</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 0; background: #0f172a; color: #e5e7eb; }
+    .wrap { max-width: 980px; margin: 0 auto; padding: 16px; }
+    .card { background: #111827; border: 1px solid #1f2937; border-radius: 14px; padding: 16px; margin-bottom: 16px; }
+    h1, h2, h3, p { margin-top: 0; }
+    .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+    input, button { font: inherit; }
+    input { width: 100%; padding: 12px; margin-bottom: 10px; border-radius: 10px; border: 1px solid #374151; background: #0b1220; color: #fff; }
+    .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    button { padding: 14px; border-radius: 12px; border: none; cursor: pointer; font-weight: 700; }
+    .pickup { background: #10b981; color: #06281f; }
+    .nofare { background: #ef4444; color: #fff; }
+    .full { background: #f59e0b; color: #111827; }
+    .empty { background: #60a5fa; color: #0b1730; }
+    .refresh { background: #94a3b8; color: #111827; }
+    .pill { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+    .green { background: #064e3b; color: #a7f3d0; }
+    .amber { background: #78350f; color: #fde68a; }
+    .red { background: #7f1d1d; color: #fecaca; }
+    .zone { padding: 12px 0; border-top: 1px solid #1f2937; }
+    .zone:first-child { border-top: none; padding-top: 0; }
+    .muted { color: #94a3b8; }
+    .status { margin-top: 10px; min-height: 20px; }
+    small { color: #94a3b8; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Cab Radar MVP</h1>
+    <p class="muted">Driver-facing live zone scoring for London black cabs.</p>
+
+    <div class="grid">
+      <div class="card">
+        <h2>Your details</h2>
+        <input id="driverName" placeholder="Driver name" />
+        <input id="driverEmail" placeholder="Driver email" />
+        <button class="refresh" onclick="saveDriver()">Save details</button>
+        <p><small>For this MVP, details are only used to tag your reports.</small></p>
+      </div>
+
+      <div class="card">
+        <h2>Best next area</h2>
+        <div id="bestZone">Loading...</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Send a live signal</h2>
+      <p class="muted">Tap once from where you are.</p>
+      <div class="buttons">
+        <button class="pickup" onclick="sendSignal('picked_up_fare')">Picked up fare</button>
+        <button class="nofare" onclick="sendSignal('no_fares_here')">No fares here</button>
+        <button class="full" onclick="sendSignal('rank_full')">Rank full</button>
+        <button class="empty" onclick="sendSignal('rank_empty')">Rank empty</button>
+      </div>
+      <div class="status" id="status"></div>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h2>Zone scores</h2>
+        <button class="refresh" onclick="loadZones()">Refresh</button>
+        <div id="zones">Loading...</div>
+      </div>
+
+      <div class="card">
+        <h2>Recent activity</h2>
+        <div id="activity">Loading...</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function saveDriver() {
+      localStorage.setItem('driverName', document.getElementById('driverName').value || '');
+      localStorage.setItem('driverEmail', document.getElementById('driverEmail').value || '');
+      setStatus('Driver details saved.');
+    }
+
+    function restoreDriver() {
+      document.getElementById('driverName').value = localStorage.getItem('driverName') || '';
+      document.getElementById('driverEmail').value = localStorage.getItem('driverEmail') || '';
+    }
+
+    function scoreClass(score) {
+      if (score >= 56) return 'green';
+      if (score >= 31) return 'amber';
+      return 'red';
+    }
+
+    function signalLabel(value) {
+      return {
+        picked_up_fare: 'Picked up fare',
+        no_fares_here: 'No fares here',
+        rank_full: 'Rank full',
+        rank_empty: 'Rank empty'
+      }[value] || value;
+    }
+
+    function setStatus(text, isError=false) {
+      const el = document.getElementById('status');
+      el.textContent = text;
+      el.style.color = isError ? '#fca5a5' : '#a7f3d0';
+    }
+
+    async function loadBestZone() {
+      const res = await fetch('/api/best-zone');
+      const data = await res.json();
+      const z = data.zone;
+      document.getElementById('bestZone').innerHTML = `
+        <h3>${z.name}</h3>
+        <p><span class="pill ${scoreClass(z.current_score)}">Score ${z.current_score}</span> <span class="muted">${z.trend}</span></p>
+        <p>${z.reason}</p>
+      `;
+    }
+
+    async function loadZones() {
+      const res = await fetch('/api/zones');
+      const data = await res.json();
+      const html = data.zones
+        .sort((a, b) => b.current_score - a.current_score)
+        .map(z => `
+          <div class="zone">
+            <strong>${z.name}</strong><br>
+            <span class="pill ${scoreClass(z.current_score)}">${z.current_score}</span>
+            <span class="muted"> ${z.trend}</span>
+            <p>${z.reason}</p>
+          </div>
+        `).join('');
+      document.getElementById('zones').innerHTML = html;
+    }
+
+    async function loadActivity() {
+      const res = await fetch('/api/activity');
+      const data = await res.json();
+      if (!data.activity.length) {
+        document.getElementById('activity').innerHTML = '<p class="muted">No activity yet.</p>';
+        return;
+      }
+      const html = data.activity.map(item => `
+        <div class="zone">
+          <strong>${signalLabel(item.signal_type)}</strong><br>
+          <span class="muted">${item.zone_name} • ${new Date(item.created_at).toLocaleString()}</span>
+        </div>
+      `).join('');
+      document.getElementById('activity').innerHTML = html;
+    }
+
+    function getCurrentPosition() {
+      return new Promise((resolve, reject) => {
+        if (!navigator.geolocation) {
+          reject(new Error('Geolocation is not supported on this device.'));
+          return;
+        }
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+          enableHighAccuracy: true,
+          timeout: 10000,
+          maximumAge: 0
+        });
+      });
+    }
+
+    async function sendSignal(signalType) {
+      setStatus('Getting your location...');
+      try {
+        const pos = await getCurrentPosition();
+        const payload = {
+          driver_name: localStorage.getItem('driverName') || '',
+          driver_email: localStorage.getItem('driverEmail') || '',
+          signal_type: signalType,
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude
+        };
+        const res = await fetch('/api/signal', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(payload)
+        });
+        if (!res.ok) {
+          throw new Error('Signal failed');
+        }
+        const data = await res.json();
+        setStatus(`${signalLabel(signalType)} sent. ${data.zone.name} updated to ${data.zone.current_score}.`);
+        await loadBestZone();
+        await loadZones();
+        await loadActivity();
+      } catch (err) {
+        setStatus(err.message || 'Could not send signal.', true);
+      }
+    }
+
+    restoreDriver();
+    loadBestZone();
+    loadZones();
+    loadActivity();
+  </script>
+</body>
+</html>
